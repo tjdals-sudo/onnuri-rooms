@@ -94,10 +94,18 @@ export default function SlotPicker({
       {dayItems.length > 0 && (
         <ul className="mt-3 space-y-1 text-sm">
           {dayItems.map(({ r }) => (
-            <li key={r.id} className="flex items-center gap-2 rounded px-2 py-1" style={{ background: c.soft, color: c.text }}>
+            <li
+              key={r.id}
+              className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded px-2 py-1.5 sm:flex-nowrap sm:py-1"
+              style={{ background: c.soft, color: c.text }}
+            >
               <span className="shrink-0 font-semibold tabular-nums">{fmtRange(r.start_at, r.end_at)}</span>
-              <span className="min-w-0 truncate">{r.title}{r.department ? ` · ${r.department}` : ""}</span>
-              <span className="ml-auto flex shrink-0 gap-1">
+              {/* 좁은 화면: 시간·버튼은 윗줄, 행사명은 아랫줄에 줄바꿈해서 전부 보이게. 넓은 화면: 한 줄 */}
+              <span className="order-3 min-w-0 basis-full break-words sm:order-none sm:basis-auto sm:truncate">
+                {r.title}
+                {r.department ? ` · ${r.department}` : ""}
+              </span>
+              <span className="order-2 ml-auto flex shrink-0 gap-1 sm:order-none">
                 <button className="btn btn-sm" onClick={() => onEdit(r)}>수정</button>
                 <button className="btn btn-sm" onClick={() => onCopy(r)} title="같은 내용으로 다른 날짜에 예약">복사</button>
                 <button className="btn btn-sm btn-danger" onClick={() => onDelete(r)}>삭제</button>
