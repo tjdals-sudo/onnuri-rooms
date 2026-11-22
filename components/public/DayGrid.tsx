@@ -36,6 +36,16 @@ export default function DayGrid({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateKey]);
 
+  // 표 높이 = 화면 - 위에 붙어 있는 머리말. 머리말 높이는 화면 폭에 따라 달라서 잰다
+  const [headerH, setHeaderH] = useState(0);
+  useEffect(() => {
+    const header = document.querySelector("header");
+    if (!header) return;
+    const ro = new ResizeObserver(() => setHeaderH(header.offsetHeight));
+    ro.observe(header);
+    return () => ro.disconnect();
+  }, []);
+
   if (rooms.length === 0) {
     return <div className="card p-8 text-center text-muted">조건에 맞는 장소가 없습니다.</div>;
   }
@@ -51,10 +61,11 @@ export default function DayGrid({
 
   return (
     <div className="card overflow-hidden">
-      <div ref={scroller} className="relative overflow-x-auto">
+      {/* 세로 스크롤도 이 상자 안에서 해야 시간 머리줄이 붙어 있고 가로 스크롤바가 늘 화면에 보인다 */}
+      <div ref={scroller} className="scrollbar-visible relative overflow-auto" style={{ maxHeight: `calc(100dvh - ${headerH + 16}px)` }}>
         <div style={{ width: LABEL_W + totalW }}>
           {/* 시간 헤더 */}
-          <div className="sticky top-0 z-20 flex border-b border-line bg-surface">
+          <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
             <div
               className="sticky left-0 z-30 shrink-0 bg-surface px-5 py-2 text-sm text-muted"
               style={{ width: LABEL_W }}

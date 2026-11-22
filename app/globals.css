@@ -97,6 +97,22 @@ body {
 .card {
   @apply rounded-2xl border border-line bg-surface;
 }
+/* 맥은 스크롤바를 평소 숨기는데, 스크롤바 모양을 직접 정하면 늘 보인다 */
+.scrollbar-visible::-webkit-scrollbar {
+  height: 12px;
+  width: 12px;
+}
+.scrollbar-visible::-webkit-scrollbar-track {
+  background: var(--surface);
+}
+.scrollbar-visible::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border: 3px solid var(--surface);
+  border-radius: 999px;
+}
+.scrollbar-visible::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
 .table {
   @apply w-full border-collapse text-base;
 }
