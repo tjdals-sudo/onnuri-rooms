@@ -49,17 +49,23 @@ export function parseCsv(text: string): string[][] {
 
 const pad = (t: string) => t.padStart(5, "0");
 
+/** 탭 첫 줄 제목의 연도 ('2026 차세대 …'). 제목이 빈 탭도 있다 */
+export function tabYear(rows: string[][]): string | undefined {
+  return rows[0]?.join(" ").match(/\d{4}/)?.[0];
+}
+
 /**
- * 탭 하나 읽기. 첫 줄 제목에서 연도, 그 아래 줄의 열 제목에서 '장소 + 시간', 'M/D' 로 시작하는 줄에서 팀 이름.
- * 칸에 시간이 적혀 있으면 그 시간을 쓰고, 팀 이름 없이 시간만 있으면 건너뛰고 알린다
+ * 탭 하나 읽기. 열 제목(첫 줄 장소 이름 + 시간)과 'M/D' 로 시작하는 줄의 팀 이름을 뽑는다.
+ * 칸에 시간이 적혀 있으면 그 시간을 쓴다. 팀 이름이 없거나, 열 제목에도 칸에도 시간이 없으면 건너뛰고 알린다
  */
-export function parseNextgenTab(rows: string[][]): { entries: SheetEntry[]; warnings: string[] } {
-  const year = rows[0]?.join(" ").match(/\d{4}/)?.[0];
+export function parseNextgenTab(rows: string[][], year: string): { entries: SheetEntry[]; warnings: string[] } {
   const headerAt = rows.findIndex((r) => r.some((c) => TIME_RANGE.test(c)));
-  if (!year || headerAt < 0) throw new Error("시트 모양이 달라서 읽지 못했습니다 (연도 또는 '장소 + 시간' 열 제목이 없음).");
-  const cols = rows[headerAt].map((c) => {
+  if (headerAt < 0) throw new Error("시트 모양이 달라서 읽지 못했습니다 ('장소 + 시간' 열 제목이 없음).");
+  const cols = rows[headerAt].map((c, i) => {
     const t = c.match(TIME_RANGE);
-    return t ? { roomLabel: c.replace(TIME_RANGE, "").trim(), start: pad(t[1]), end: pad(t[2]) } : null;
+    // 장소 열 = 제목에 시간이 있거나 두 줄 이상 ('401~402호 / ※ 사용시간 아래 표기'). '비고' 같은 한 줄 열은 아니다
+    if (i === 0 || (!t && !c.trim().includes("\n"))) return null;
+    return { roomLabel: c.replace(TIME_RANGE, "").trim().split("\n")[0].trim(), start: t ? pad(t[1]) : null, end: t ? pad(t[2]) : null };
   });
   const entries: SheetEntry[] = [];
   const warnings: string[] = [];
@@ -73,8 +79,11 @@ export function parseNextgenTab(rows: string[][]): { entries: SheetEntry[]; warn
       if (!col || !text) return;
       const t = text.match(TIME_RANGE);
       const team = text.replace(TIME_RANGE, "").replace(/\s+/g, " ").trim();
-      if (!team) return void warnings.push(`${md[0]} ${col.roomLabel}: 팀 이름 없이 '${text}'만 적혀 있어 건너뜀`);
-      entries.push({ dateKey, roomLabel: col.roomLabel, start: t ? pad(t[1]) : col.start, end: t ? pad(t[2]) : col.end, team });
+      const start = t ? pad(t[1]) : col.start;
+      const end = t ? pad(t[2]) : col.end;
+      if (!team) return void warnings.push(`${dateKey} ${col.roomLabel}: 팀 이름 없이 '${text}'만 적혀 있어 건너뜀`);
+      if (!start || !end) return void warnings.push(`${dateKey} ${col.roomLabel}: '${team}'에 시간이 없어 건너뜀`);
+      entries.push({ dateKey, roomLabel: col.roomLabel, start, end, team });
     });
   }
   return { entries, warnings };
@@ -103,15 +112,19 @@ async function readSheet(): Promise<{ entries: SheetEntry[]; warnings: string[] 
   const html = await fetchText(`${base}/htmlview`);
   const gids = [...html.matchAll(/name: "(\d{1,2}-\d{1,2}월)"[^}]*?gid: "(\d+)"/g)].map((m) => m[2]);
   if (gids.length === 0) throw new Error("차세대 시트에서 'M-N월' 탭을 찾지 못했습니다. 시트 공유 설정을 확인해 주세요.");
-  const tabs = await Promise.all(gids.map(async (gid) => parseNextgenTab(parseCsv(await fetchText(`${base}/export?format=csv&gid=${gid}`)))));
+  const csvs = await Promise.all(gids.map(async (gid) => parseCsv(await fetchText(`${base}/export?format=csv&gid=${gid}`))));
+  // 제목에 연도가 없는 탭은 같은 파일의 다른 탭 연도를 따른다
+  const fileYear = csvs.map(tabYear).find(Boolean) ?? todayKey().slice(0, 4);
+  const tabs = csvs.map((rows) => parseNextgenTab(rows, tabYear(rows) ?? fileYear));
   return { entries: tabs.flatMap((t) => t.entries), warnings: tabs.flatMap((t) => t.warnings) };
 }
 
 /** sb 는 service role 클라이언트 (sheet_imports 는 서버만 쓴다). 오늘 이후 날짜만 다룬다 */
 export async function syncNextgenSheet(sb: SupabaseClient): Promise<NextgenSyncResult> {
   const sheet = await readSheet();
-  const warnings = [...sheet.warnings];
   const today = todayKey();
+  // 알림은 날짜(YYYY-MM-DD)로 시작한다. 지난 날짜는 이제 고칠 수 없으니 뺀다
+  const warnings = sheet.warnings.filter((w) => w.slice(0, 10) >= today);
   const { data: rooms, error: roomErr } = await sb.from("rooms").select("id, name").eq("is_active", true);
   if (roomErr) throw new Error(roomErr.message);
 
