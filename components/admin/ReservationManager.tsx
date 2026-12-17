@@ -1,6 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
+import { syncNextgenNow } from "@/lib/actions/sheets";
 import { addDaysToKey, addMonthsToKey, fmtDateKeyKo, toDateKey } from "@/lib/time";
 import type { Department, Reservation, Room } from "@/lib/types";
 import AdminCalendar from "./AdminCalendar";
@@ -33,6 +34,8 @@ export default function ReservationManager({
   const [form, setForm] = useState<{ initial: FormInitial; editing: Reservation | null } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Reservation | null>(null);
+  const [syncing, startSync] = useTransition();
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   // 서버에서 받은 initialDate 가 바뀌면(월 이동) 선택 날짜도 맞춘다 — 렌더 중 상태 조정 패턴
   const [prevInitial, setPrevInitial] = useState(initialDate);
@@ -92,13 +95,34 @@ export default function ReservationManager({
           <a className="btn" href={`/api/export?month=${monthKey}`} download>
             ⬇ {monthKey} 엑셀 다운로드
           </a>
+          <button
+            className="btn"
+            disabled={syncing}
+            title="차세대 일요주일 장소예약 구글 시트를 읽어 예약에 반영합니다 (매일 새벽에도 자동 반영)"
+            onClick={() =>
+              startSync(async () => {
+                setSyncError(null);
+                const r = await syncNextgenNow();
+                if (!r.ok) return setSyncError(r.error);
+                const { added, removed, duplicates, warnings } = r.data;
+                setToast(
+                  `차세대 시트 반영: 추가 ${added}건, 삭제 ${removed}건` +
+                    (duplicates ? `, 이미 있어 건너뜀 ${duplicates}건` : "") +
+                    (warnings.length ? ` · 확인 필요: ${warnings.join(" / ")}` : ""),
+                );
+                router.refresh();
+              })
+            }
+          >
+            {syncing ? "반영 중…" : "⟳ 차세대 시트 지금 반영"}
+          </button>
           <button className="btn btn-primary" onClick={() => openNew()}>
             ＋ 새 예약
           </button>
         </div>
       </div>
 
-      {error && <div className="card border-danger/40 bg-red-50 p-3 text-danger">{error}</div>}
+      {(error || syncError) && <div className="card border-danger/40 bg-red-50 p-3 text-danger">{error || syncError}</div>}
       {toast && (
         <div role="status" className="card border-ok/40 bg-green-50 p-3 text-ok">
           {toast}

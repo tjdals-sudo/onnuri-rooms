@@ -43,12 +43,14 @@ describe.skipIf(!enabled)("DB 제약·트리거·RLS", () => {
     await admin.auth.signOut();
   });
 
-  it("같은 장소 1분 겹침은 거부, 맞닿은 예약은 허용", async () => {
+  it("같은 장소 겹침은 허용, 장소·시간·부서가 똑같은 예약은 거부", async () => {
     const a = await admin.from("reservations").insert({ room_id: roomId, title: `${T}A`, start_at: D("2031-03-03", "10:00"), end_at: D("2031-03-03", "12:00") }).select("id").single();
     expect(a.error).toBeNull();
 
     const b = await admin.from("reservations").insert({ room_id: roomId, title: `${T}B`, start_at: D("2031-03-03", "11:59"), end_at: D("2031-03-03", "13:00") });
-    expect(b.error?.code).toBe("23P01");
+    expect(b.error).toBeNull();
+    const same = await admin.from("reservations").insert({ room_id: roomId, title: `${T}A2`, start_at: D("2031-03-03", "10:00"), end_at: D("2031-03-03", "12:00") });
+    expect(same.error?.code).toBe("23505");
 
     const c = await admin.from("reservations").insert({ room_id: roomId, title: `${T}C`, start_at: D("2031-03-03", "12:00"), end_at: D("2031-03-03", "13:00") });
     expect(c.error).toBeNull();
@@ -56,14 +58,15 @@ describe.skipIf(!enabled)("DB 제약·트리거·RLS", () => {
     const conflicts = await admin.rpc("find_conflicts", { p_room_id: roomId, p_start: D("2031-03-03", "11:00"), p_end: D("2031-03-03", "11:30"), p_exclude_id: null });
     expect(conflicts.data).toHaveLength(1);
     expect(conflicts.data![0].title).toBe(`${T}A`);
+    await cleanup(); // 아래 테스트와 날짜가 겹치지 않게
   });
 
-  it("자정을 넘기는 예약과 다음날 새벽 예약이 충돌한다", async () => {
+  it("자정을 넘기는 예약과 다음날 새벽 예약이 겹침으로 조회된다", async () => {
     const night = await admin.from("reservations").insert({ room_id: roomId, title: `${T}밤샘`, start_at: D("2031-03-05", "22:00"), end_at: D("2031-03-06", "02:00") });
     expect(night.error).toBeNull();
 
-    const dawn = await admin.from("reservations").insert({ room_id: roomId, title: `${T}새벽`, start_at: D("2031-03-06", "00:30"), end_at: D("2031-03-06", "01:00") });
-    expect(dawn.error?.code).toBe("23P01");
+    const dawn = await admin.rpc("find_conflicts", { p_room_id: roomId, p_start: D("2031-03-06", "00:30"), p_end: D("2031-03-06", "01:00"), p_exclude_id: null });
+    expect(dawn.data).toHaveLength(1);
 
     // 공개 뷰에서 양쪽 날짜 모두 조회된다
     const day1 = await anon.from("reservations_public").select("title").lt("start_at", D("2031-03-06", "00:00")).gt("end_at", D("2031-03-05", "00:00")).like("title", `${T}%`);
@@ -171,13 +174,13 @@ describe.skipIf(!enabled)("DB 제약·트리거·RLS", () => {
     expect(del.error !== null || del.data?.length === 0).toBe(true);
   });
 
-  it("여러 장소 한 번에 넣기는 한 곳이라도 겹치면 전부 취소된다", async () => {
+  it("여러 장소 한 번에 넣기는 한 곳이라도 똑같은 예약이 있으면 전부 취소된다", async () => {
     const { data: rooms } = await admin.from("rooms").select("id").eq("is_active", true).order("sort_order").limit(2);
     const [a, b] = rooms!.map((r) => r.id as string);
     const row = (room_id: string, title: string) => ({ room_id, title: `${T}${title}`, start_at: D("2031-04-01", "10:00"), end_at: D("2031-04-01", "12:00") });
     await admin.from("reservations").insert(row(b, "먼저"));
     const { error } = await admin.from("reservations").insert([row(a, "묶음A"), row(b, "묶음B")]);
-    expect(error?.code).toBe("23P01");
+    expect(error?.code).toBe("23505");
     const { data: left } = await admin.from("reservations").select("id").eq("title", `${T}묶음A`);
     expect(left).toHaveLength(0);
   });

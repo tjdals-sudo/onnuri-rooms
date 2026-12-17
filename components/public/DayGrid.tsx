@@ -7,6 +7,7 @@ import ReservationPopover from "./ReservationPopover";
 
 const PX_PER_MIN = 1.5; // 30분 = 45px, 하루 = 2160px
 const ROW_H = 52;
+const LANE_H = 36; // 예약 막대 하나의 높이. 한 장소에 겹치는 예약이 있으면 그만큼 줄이 늘어난다
 const LABEL_W = 180;
 
 /** PC 타임라인: 세로 장소(층별 그룹) × 가로 00:00~24:00 */
@@ -103,9 +104,19 @@ export default function DayGrid({
                   </div>
                 </div>
                 {floorRooms.map((room) => {
-                  const items = byRoom.get(room.id) ?? [];
+                  const items = (byRoom.get(room.id) ?? []).slice().sort((a, b) => a.start_at.localeCompare(b.start_at));
+                  // 겹치는 예약은 아래 칸으로: 칸마다 마지막 예약이 끝나는 시각을 기억해 빈 칸에 넣는다
+                  const laneEnds: string[] = [];
+                  const laneOf = new Map(
+                    items.map((r) => {
+                      let lane = laneEnds.findIndex((end) => end <= r.start_at);
+                      if (lane < 0) lane = laneEnds.length;
+                      laneEnds[lane] = r.end_at;
+                      return [r.id, lane];
+                    }),
+                  );
                   return (
-                    <div key={room.id} className="flex border-b border-line" style={{ height: ROW_H }}>
+                    <div key={room.id} className="flex border-b border-line" style={{ height: ROW_H + Math.max(0, laneEnds.length - 1) * LANE_H }}>
                       <div
                         className="sticky left-0 z-10 flex shrink-0 flex-col justify-center border-r border-line bg-surface px-5"
                         style={{ width: LABEL_W }}
@@ -139,9 +150,11 @@ export default function DayGrid({
                                 const rect = e.currentTarget.getBoundingClientRect();
                                 setPicked((p) => (p?.r.id === r.id ? null : { r, rect }));
                               }}
-                              className="absolute top-2 flex h-[calc(100%-16px)] cursor-pointer items-center gap-2 overflow-hidden px-3 text-sm text-white transition hover:brightness-110"
+                              className="absolute flex cursor-pointer items-center gap-2 overflow-hidden px-3 text-sm text-white transition hover:brightness-110"
                               style={{
                                 left: left + 1,
+                                top: 8 + laneOf.get(r.id)! * LANE_H,
+                                height: LANE_H - (laneEnds.length > 1 ? 2 : 0),
                                 width,
                                 background: c.bg,
                                 borderRadius: `${clip.continuesBefore ? 0 : 9}px ${clip.continuesAfter ? 0 : 9}px ${clip.continuesAfter ? 0 : 9}px ${clip.continuesBefore ? 0 : 9}px`,

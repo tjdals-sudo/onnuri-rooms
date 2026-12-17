@@ -1,7 +1,7 @@
 "use server";
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
-import { getServerSupabase } from "@/lib/supabase/server";
+import { getPublicSupabase, getServerSupabase } from "@/lib/supabase/server";
 import { syncAfterChange } from "@/lib/sheets";
 import { fmtRange, toMonthKey } from "@/lib/time";
 import { FLOOR_LABEL, type ActionResult, type ConflictInfo } from "@/lib/types";
@@ -74,8 +74,11 @@ export async function checkConflicts(roomIds: string[], startIso: string, endIso
   return { ok: true, data: lists.flat() };
 }
 
-function isOverlapError(error: { code?: string; message?: string } | null): boolean {
-  return error?.code === "23P01" || /reservations_no_overlap/.test(error?.message ?? "");
+const DUPLICATE = "같은 장소·시간·부서로 이미 등록된 예약이 있습니다.";
+
+/** 장소·시간·부서가 모두 같은 예약 (DB 고유 제약 reservations_no_duplicate) */
+function isDuplicateError(error: { code?: string } | null): boolean {
+  return error?.code === "23505";
 }
 
 function queueSync(months: string[]) {
@@ -84,13 +87,13 @@ function queueSync(months: string[]) {
   revalidatePath("/admin");
 }
 
-export async function createReservation(input: ReservationInput): Promise<ActionResult<{ id: string }>> {
+/** force 가 아니면 겹칠 때 등록하지 않고 겹치는 예약을 돌려준다 — 화면이 경고를 띄우고 '그래도 예약'이면 force 로 다시 부른다 */
+export async function createReservation(input: ReservationInput, force = false): Promise<ActionResult<{ id: string }>> {
   const v = validate(input);
   if (v) return { ok: false, error: v };
   const supabase = await getServerSupabase();
 
-  // 친절한 메시지를 위해 먼저 조회하고, 최종 차단은 DB EXCLUDE 제약이 맡는다
-  const pre = await findConflictList(input.room_id, input.start_at, input.end_at);
+  const pre = force ? [] : await findConflictList(input.room_id, input.start_at, input.end_at);
   if (pre.length > 0) return conflictResult(pre);
 
   const { data, error } = await supabase
@@ -98,10 +101,7 @@ export async function createReservation(input: ReservationInput): Promise<Action
     .insert({ ...input, title: input.title.trim() })
     .select("id")
     .single();
-  if (error) {
-    if (isOverlapError(error)) return conflictResult(await findConflictList(input.room_id, input.start_at, input.end_at));
-    return { ok: false, error: error.message };
-  }
+  if (error) return { ok: false, error: isDuplicateError(error) ? DUPLICATE : error.message };
   queueSync([toMonthKey(input.start_at)]);
   return { ok: true, data: { id: data.id } };
 }
@@ -110,6 +110,7 @@ export async function updateReservation(
   id: string,
   input: ReservationInput,
   scope: "one" | "following",
+  force = false,
 ): Promise<ActionResult<{ count: number }>> {
   const v = validate(input);
   if (v) return { ok: false, error: v };
@@ -130,10 +131,7 @@ export async function updateReservation(
       p_start: input.start_at,
       p_end: input.end_at,
     });
-    if (error) {
-      if (isOverlapError(error)) return { ok: false, error: "이후 회차 중 다른 예약과 겹치는 날이 있어 변경하지 못했습니다. 해당 회차를 개별로 수정해 주세요." };
-      return { ok: false, error: error.message };
-    }
+    if (error) return { ok: false, error: isDuplicateError(error) ? `이후 회차 중 ${DUPLICATE}` : error.message };
     // 영향받는 월: 기준 회차부터 최대 2년 → 기준월 이후 모든 월 탭을 다시 쓰기엔 많으므로 실제 변경된 행의 월을 조회
     const { data: rows } = await supabase
       .from("reservations")
@@ -144,14 +142,11 @@ export async function updateReservation(
     return { ok: true, data: { count: (data as number) ?? 0 } };
   }
 
-  const pre = await findConflictList(input.room_id, input.start_at, input.end_at, id);
+  const pre = force ? [] : await findConflictList(input.room_id, input.start_at, input.end_at, id);
   if (pre.length > 0) return conflictResult(pre);
 
   const { error } = await supabase.from("reservations").update({ ...input, title: input.title.trim() }).eq("id", id);
-  if (error) {
-    if (isOverlapError(error)) return conflictResult(await findConflictList(input.room_id, input.start_at, input.end_at, id));
-    return { ok: false, error: error.message };
-  }
+  if (error) return { ok: false, error: isDuplicateError(error) ? DUPLICATE : error.message };
   queueSync([toMonthKey(before.start_at), toMonthKey(input.start_at)]);
   return { ok: true, data: { count: 1 } };
 }
@@ -179,8 +174,24 @@ export async function deleteReservation(id: string, scope: "one" | "following"):
   return { ok: true, data: { count: 1 } };
 }
 
-/** 같은 장소·시간을 여러 장소에 한 번에 등록 (수련회·절기 행사 등). 하나라도 겹치면 아무것도 등록하지 않는다 */
-export async function createReservationsMulti(input: ReservationInput, roomIds: string[]): Promise<ActionResult<{ created: number }>> {
+/** 홈 화면 예약 팝업에서 취소. 관리자 화면이 아니므로 로그인 여부와 상관없이 그 자리에서 관리자 아이디·비밀번호를 확인한다 */
+export async function cancelWithPassword(id: string, loginId: string, password: string): Promise<ActionResult> {
+  const login = loginId.trim().toLowerCase();
+  if (!/^admin[1-9][0-9]?$/.test(login) || !password) return { ok: false, error: "관리자 아이디와 비밀번호를 입력해 주세요." };
+  const supabase = getPublicSupabase(); // 쿠키를 쓰지 않아 로그인 상태가 남지 않는다
+  const { error: authErr } = await supabase.auth.signInWithPassword({ email: `${login}@${process.env.ADMIN_ID_DOMAIN || "onnuri-incheon.local"}`, password });
+  if (authErr) return { ok: false, error: "아이디 또는 비밀번호가 올바르지 않습니다." };
+  // RLS: 관리자 계정이어야 조회·삭제된다. 누가 지웠는지는 DB 변경 이력에 남는다
+  const { data: deleted, error } = await supabase.from("reservations").delete().eq("id", id).select("start_at");
+  if (error) return { ok: false, error: error.message };
+  if (!deleted?.length) return { ok: false, error: "이미 취소된 예약이거나 관리자 계정이 아닙니다." };
+  queueSync([toMonthKey(deleted[0].start_at)]);
+  revalidatePath("/");
+  return { ok: true, data: undefined };
+}
+
+/** 같은 장소·시간을 여러 장소에 한 번에 등록 (수련회·절기 행사 등). 겹치는 곳이 있으면 force 일 때만 등록한다 */
+export async function createReservationsMulti(input: ReservationInput, roomIds: string[], force = false): Promise<ActionResult<{ created: number }>> {
   const ids = Array.from(new Set(roomIds.filter(Boolean)));
   if (ids.length === 0) return { ok: false, error: "장소를 선택해 주세요." };
   if (ids.length > 30) return { ok: false, error: "한 번에 30곳까지 등록할 수 있습니다." };
@@ -190,24 +201,14 @@ export async function createReservationsMulti(input: ReservationInput, roomIds: 
   }
   const supabase = await getServerSupabase();
 
-  const pre = (await Promise.all(ids.map((roomId) => findConflictList(roomId, input.start_at, input.end_at)))).flat();
-  if (pre.length > 0) {
-    const r = conflictResult(pre);
-    return { ...r, error: `${pre.map(conflictText).join(" ")} 겹치는 장소를 빼고 다시 등록해 주세요.` };
-  }
+  const pre = force ? [] : (await Promise.all(ids.map((roomId) => findConflictList(roomId, input.start_at, input.end_at)))).flat();
+  if (pre.length > 0) return conflictResult(pre);
 
-  // 한 번의 insert 는 한 트랜잭션 — 그 사이 누가 먼저 잡으면 전부 취소된다
   const { data, error } = await supabase
     .from("reservations")
     .insert(ids.map((roomId) => ({ ...input, room_id: roomId, title: input.title.trim() })))
     .select("id");
-  if (error) {
-    if (isOverlapError(error)) {
-      const now = (await Promise.all(ids.map((roomId) => findConflictList(roomId, input.start_at, input.end_at)))).flat();
-      return conflictResult(now, "방금 다른 예약이 먼저 등록되어 겹치는 장소가 생겼습니다. 다시 확인해 주세요.");
-    }
-    return { ok: false, error: error.message };
-  }
+  if (error) return { ok: false, error: isDuplicateError(error) ? DUPLICATE : error.message };
   queueSync([toMonthKey(input.start_at)]);
   return { ok: true, data: { created: data?.length ?? 0 } };
 }
@@ -282,15 +283,11 @@ export async function createRecurring(
   if (free.length === 0) return { ok: false, error: "모든 날짜가 다른 예약과 겹쳐서 등록할 수 없습니다." };
   const supabase = await getServerSupabase();
   const groupId = crypto.randomUUID();
-  // 한 번의 insert 는 한 트랜잭션 — 그 사이 누가 먼저 잡으면 전부 취소된다
   const { data, error } = await supabase
     .from("reservations")
     .insert(free.map((r) => ({ ...input, title: input.title.trim(), start_at: r.start_at, end_at: r.end_at, recurrence_group_id: groupId })))
     .select("id");
-  if (error) {
-    if (isOverlapError(error)) return { ok: false, error: "방금 다른 예약이 먼저 등록되어 겹치는 날이 생겼습니다. 충돌 미리보기를 다시 눌러 주세요." };
-    return { ok: false, error: error.message };
-  }
+  if (error) return { ok: false, error: isDuplicateError(error) ? DUPLICATE : error.message };
   queueSync(free.map((r) => toMonthKey(r.start_at)));
   return { ok: true, data: { created: data?.length ?? 0, skipped: rows.data.filter((r) => r.conflict_id).map((r) => r.seq), groupId } };
 }

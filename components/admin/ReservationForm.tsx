@@ -219,14 +219,14 @@ export default function ReservationForm({
     });
   const deptInList = deptList.some((d) => d.name === department);
 
-  const submit = () =>
+  const submit = (force = false) =>
     start(async () => {
       setError(null);
       setConflictPopup(null);
       if (!roomId) return setError("장소를 선택해 주세요.");
       if (!editing && !department.trim()) return setError("사용 부서를 골라 주세요. 목록에 없으면 '＋ 새 부서 추가'를 누르세요.");
       if (editing) {
-        const r = await updateReservation(editing.id, buildInput(), isRecurringEdit ? scope : "one");
+        const r = await updateReservation(editing.id, buildInput(), isRecurringEdit ? scope : "one", force);
         if (!r.ok) return fail(r);
         onSaved(scope === "following" && isRecurringEdit ? `이후 회차 ${r.data.count}건을 수정했습니다.` : "예약을 수정했습니다.");
         return;
@@ -239,12 +239,12 @@ export default function ReservationForm({
         return;
       }
       if (multiRooms.length > 1) {
-        const r = await createReservationsMulti(buildInput(), multiRooms);
+        const r = await createReservationsMulti(buildInput(), multiRooms, force);
         if (!r.ok) return fail(r);
         onSaved(`${r.data.created}곳에 예약을 등록했습니다.`);
         return;
       }
-      const r = await createReservation(buildInput());
+      const r = await createReservation(buildInput(), force);
       if (!r.ok) return fail(r);
       onSaved("예약을 등록했습니다.");
     });
@@ -315,7 +315,7 @@ export default function ReservationForm({
                       );
                     })}
                     <p className="text-sm text-muted">
-                      선택 {multiRooms.length}곳 · 같은 시간으로 한 번에 등록되고, 한 곳이라도 겹치면 아무것도 등록되지 않아요.
+                      선택 {multiRooms.length}곳 · 같은 시간으로 한 번에 등록돼요. 겹치는 곳이 있으면 먼저 알려 드려요.
                     </p>
                   </div>
                 )}
@@ -489,6 +489,7 @@ export default function ReservationForm({
             conflicts={conflictPopup.conflicts}
             alternatives={conflictPopup.alternatives}
             onClose={() => setConflictPopup(null)}
+            onForce={() => submit(true)}
             onPickRoom={(r) => {
               setRoomId(r.id);
               setExtraRoomIds((ids) => ids.filter((x) => x !== r.id));
@@ -502,7 +503,7 @@ export default function ReservationForm({
           <button className="btn" onClick={onClose} disabled={pending}>취소</button>
           <button
             className="btn btn-primary"
-            onClick={submit}
+            onClick={() => submit()}
             disabled={pending || (repeat && !editing && !preview)}
             title={repeat && !editing && !preview ? "먼저 충돌 미리보기를 눌러 주세요" : undefined}
           >

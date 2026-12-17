@@ -5,19 +5,22 @@ import { fmtDateKo, fmtRange } from "@/lib/time";
 import { FLOOR_SHORT, type ConflictInfo, type Room } from "@/lib/types";
 
 /**
- * 예약이 겹칠 때 뜨는 팝업 — 어느 장소·시간에 어느 팀(부서)과 겹치는지 보여 주고,
- * 같은 시간에 비어 있는 장소를 고르면 그 장소로 바꾼다.
+ * 예약이 겹칠 때 뜨는 경고 팝업 — 어느 장소·시간에 어느 팀(부서)과 겹치는지 보여 주고,
+ * 그래도 예약할지 묻는다. 같은 시간에 비어 있는 장소를 고르면 그 장소로 바꾼다.
  */
 export default function ConflictDialog({
   conflicts,
   alternatives,
   onPickRoom,
+  onForce,
   onClose,
 }: {
   conflicts: ConflictInfo[];
   /** null = 아직 찾는 중 / 추천 안 함 */
   alternatives: Room[] | null;
   onPickRoom: (room: Room) => void;
+  /** 겹쳐도 그대로 등록 */
+  onForce: () => void;
   onClose: () => void;
 }) {
   useEffect(() => {
@@ -31,7 +34,10 @@ export default function ConflictDialog({
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4" role="alertdialog" aria-modal aria-labelledby="conflict-title" onClick={onClose}>
       <div className="card w-full max-w-md p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
-        <h2 id="conflict-title" className="text-xl font-bold text-danger">⚠ 예약이 겹쳐요</h2>
+        <h2 id="conflict-title" className="flex items-center gap-2 text-xl font-bold text-danger">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger text-white" aria-hidden>!</span>
+          예약이 겹쳐요
+        </h2>
         <p className="mt-1 text-base">
           이 시간에는 이미 <strong>{teams.join(", ")}</strong> 예약이 있어요.
         </p>
@@ -72,9 +78,13 @@ export default function ConflictDialog({
         )}
         {alternatives && alternatives.length === 0 && <p className="mt-4 text-sm text-muted">같은 시간에 비어 있는 다른 장소가 없습니다.</p>}
 
-        <div className="mt-5 flex justify-end">
-          <button className="btn btn-primary" onClick={onClose} autoFocus>
-            시간·장소 다시 고르기
+        <p className="mt-4 font-semibold">그래도 예약하시겠습니까?</p>
+        <div className="mt-3 flex justify-end gap-2">
+          <button className="btn" onClick={onClose} autoFocus>
+            취소하기
+          </button>
+          <button className="btn btn-danger" onClick={onForce}>
+            그래도 예약하기
           </button>
         </div>
       </div>

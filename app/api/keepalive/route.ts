@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { syncNextgenSheet } from "@/lib/nextgen-sheet";
 import { isSheetsConfigured, notifyOwner, syncAuditTab, syncMonths } from "@/lib/sheets";
 import { getServiceSupabase } from "@/lib/supabase/server";
 import { toMonthKey } from "@/lib/time";
@@ -20,6 +21,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 
+  // 차세대 구글 시트 → 예약 반영. 실패해도 나머지 점검은 계속한다
+  const nextgen = await syncNextgenSheet(sb).catch((e) => ({ error: String(e) }));
+
   let sheets: unknown = "not configured";
   if (isSheetsConfigured()) {
     const failing = async () =>
@@ -38,5 +42,5 @@ export async function GET(req: NextRequest) {
       );
     }
   }
-  return NextResponse.json({ ok: true, rooms: count, sheets, at: new Date().toISOString() });
+  return NextResponse.json({ ok: true, rooms: count, nextgen, sheets, at: new Date().toISOString() });
 }
