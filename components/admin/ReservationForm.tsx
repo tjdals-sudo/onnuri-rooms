@@ -14,7 +14,7 @@ import {
 } from "@/lib/actions/reservations";
 import { FLOOR_COLORS } from "@/lib/floor-colors";
 import { suggestRooms } from "@/lib/suggest";
-import { addDaysToKey, countWeeklyUntil, fmtDateKo, fmtRange, fmtTime, seoulToUtc, toDateKey } from "@/lib/time";
+import { addDaysToKey, fmtDateKo, fmtRange, fmtTime, repeatOffsets, seoulToUtc, toDateKey } from "@/lib/time";
 import { FLOORS, FLOOR_LABEL, FLOOR_SHORT, type ConflictInfo, type Department, type Reservation, type Room } from "@/lib/types";
 import ConflictDialog from "./ConflictDialog";
 
@@ -63,6 +63,17 @@ function splitEnd(iso: string): { date: string; time: string } {
 }
 
 const NEW_DEPT = "__new__";
+const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+const WEEK_NAMES = ["첫째", "둘째", "셋째", "넷째", "다섯째"];
+
+/** 날짜 키의 요일 (일=0) */
+function dowOf(dateKey: string): number {
+  return new Date(`${dateKey}T00:00:00Z`).getUTCDay();
+}
+
+function toggle(list: number[], v: number): number[] {
+  return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
+}
 
 export default function ReservationForm({
   rooms,
@@ -111,7 +122,9 @@ export default function ReservationForm({
   const [repeatMode, setRepeatMode] = useState<"count" | "until">("count");
   const [repeatCount, setRepeatCount] = useState("4");
   const [repeatUntil, setRepeatUntil] = useState("");
-  const [preview, setPreview] = useState<PreviewRow[] | null>(null);
+  const [repeatDays, setRepeatDays] = useState<number[]>([]); // 일=0
+  const [repeatWeeks, setRepeatWeeks] = useState<number[]>([]); // 그 달의 몇 번째 그 요일. 비면 매주
+  const [previewed, setPreviewed] = useState<{ key: string; rows: PreviewRow[] } | null>(null);
   const [scope, setScope] = useState<"one" | "following">("one");
 
   const [error, setError] = useState<string | null>(null);
@@ -122,7 +135,15 @@ export default function ReservationForm({
   const endIso = useMemo(() => (endDate && endTime ? seoulToUtc(endDate, endTime).toISOString() : ""), [endDate, endTime]);
   const attendeesNum = attendees.trim() === "" ? null : Number(attendees);
   const overCapacity = room?.capacity_num != null && attendeesNum !== null && attendeesNum > room.capacity_num;
-  const count = repeatMode === "count" ? Number(repeatCount) || 0 : repeatUntil && startIso ? countWeeklyUntil(new Date(startIso), repeatUntil) : 0;
+  const untilKey = repeatMode === "count" ? (Number(repeatCount) > 0 ? addDaysToKey(startDate, Number(repeatCount) * 7 - 1) : "") : repeatUntil;
+  const offsets = useMemo(
+    () => (repeat && startDate && untilKey ? repeatOffsets(startDate, untilKey, repeatDays, repeatWeeks) : []),
+    [repeat, startDate, untilKey, repeatDays, repeatWeeks],
+  );
+  const count = offsets.length;
+  // 미리보기를 본 뒤 조건을 바꾸면 다시 보게 한다
+  const previewKey = `${roomId}|${startIso}|${endIso}|${offsets.join(",")}`;
+  const preview = previewed?.key === previewKey ? previewed.rows : null;
   const isRecurringEdit = Boolean(editing?.recurrence_group_id);
 
   const buildInput = (): ReservationInput => ({
@@ -140,9 +161,9 @@ export default function ReservationForm({
   const doPreview = () =>
     start(async () => {
       setError(null);
-      const r = await previewRecurring(roomId, startIso, endIso, count);
+      const r = await previewRecurring(roomId, startIso, endIso, offsets);
       if (!r.ok) setError(r.error);
-      else setPreview(r.data);
+      else setPreviewed({ key: previewKey, rows: r.data });
     });
 
   const multiRooms = multi && !editing ? Array.from(new Set([roomId, ...extraRoomIds].filter(Boolean))) : [];
@@ -198,7 +219,7 @@ export default function ReservationForm({
     });
   const deptInList = deptList.some((d) => d.name === department);
 
-  const submit = (skipConflicts = true) =>
+  const submit = () =>
     start(async () => {
       setError(null);
       setConflictPopup(null);
@@ -210,8 +231,9 @@ export default function ReservationForm({
         onSaved(scope === "following" && isRecurringEdit ? `이후 회차 ${r.data.count}건을 수정했습니다.` : "예약을 수정했습니다.");
         return;
       }
-      if (repeat && count > 1) {
-        const r = await createRecurring(buildInput(), count, skipConflicts);
+      if (repeat) {
+        if (count < 1) return setError("고른 요일·주차에 맞는 날짜가 없어요. 요일과 기간을 확인해 주세요.");
+        const r = await createRecurring(buildInput(), offsets);
         if (!r.ok) return fail(r);
         onSaved(`반복 예약 ${r.data.created}건을 등록했습니다.${r.data.skipped.length ? ` (충돌 ${r.data.skipped.length}건 제외)` : ""}`);
         return;
@@ -387,11 +409,31 @@ export default function ReservationForm({
           {!editing && !multi && (
             <div className="sm:col-span-2 rounded-lg border border-line p-3">
               <label className="flex items-center gap-2 text-base font-semibold">
-                <input type="checkbox" checked={repeat} onChange={(e) => { setRepeat(e.target.checked); setPreview(null); }} />
-                매주 같은 요일·시간으로 반복
+                <input type="checkbox" checked={repeat} onChange={(e) => { setRepeat(e.target.checked); setRepeatDays([dowOf(startDate)]); }} />
+                반복 예약 <span className="text-sm font-normal text-muted">(요일·주차를 골라 같은 시간으로 여러 날)</span>
               </label>
               {repeat && (
                 <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="w-10 shrink-0 text-sm font-semibold text-muted">요일</span>
+                    {WEEKDAYS.map((w, i) => (
+                      <button type="button" key={w} aria-pressed={repeatDays.includes(i)} className={`chip ${repeatDays.includes(i) ? "chip-active" : ""}`} onClick={() => setRepeatDays((l) => toggle(l, i))}>
+                        {w}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="w-10 shrink-0 text-sm font-semibold text-muted">주차</span>
+                    <button type="button" aria-pressed={repeatWeeks.length === 0} className={`chip ${repeatWeeks.length === 0 ? "chip-active" : ""}`} onClick={() => setRepeatWeeks([])}>
+                      매주
+                    </button>
+                    {WEEK_NAMES.map((w, i) => (
+                      <button type="button" key={w} aria-pressed={repeatWeeks.includes(i + 1)} className={`chip ${repeatWeeks.includes(i + 1) ? "chip-active" : ""}`} onClick={() => setRepeatWeeks((l) => toggle(l, i + 1))}>
+                        {w}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-sm text-muted">예: 월~금을 고르면 평일마다, &lsquo;셋째&rsquo;와 &lsquo;금&rsquo;을 고르면 매달 셋째 금요일마다 등록돼요. 시작 일시의 날짜부터 셉니다.</p>
                   <div className="flex flex-wrap items-center gap-3 text-base">
                     <label className="flex items-center gap-1 whitespace-nowrap">
                       <input type="radio" checked={repeatMode === "count"} onChange={() => setRepeatMode("count")} />
@@ -460,15 +502,15 @@ export default function ReservationForm({
           <button className="btn" onClick={onClose} disabled={pending}>취소</button>
           <button
             className="btn btn-primary"
-            onClick={() => submit(true)}
-            disabled={pending || (repeat && !editing && count > 1 && !preview)}
-            title={repeat && !editing && count > 1 && !preview ? "먼저 충돌 미리보기를 눌러 주세요" : undefined}
+            onClick={submit}
+            disabled={pending || (repeat && !editing && !preview)}
+            title={repeat && !editing && !preview ? "먼저 충돌 미리보기를 눌러 주세요" : undefined}
           >
             {pending
               ? "저장 중…"
               : editing
                 ? "수정 저장"
-                : repeat && count > 1
+                : repeat
                   ? `${count - conflicts.length}건 등록`
                   : multiRooms.length > 1
                     ? `${multiRooms.length}곳 등록`

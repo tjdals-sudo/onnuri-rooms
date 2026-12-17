@@ -63,7 +63,8 @@ export default function DayGrid({
     <div className="card overflow-hidden">
       {/* 세로 스크롤도 이 상자 안에서 해야 시간 머리줄이 붙어 있고 가로 스크롤바가 늘 화면에 보인다 */}
       <div ref={scroller} className="scrollbar-visible relative overflow-auto" style={{ maxHeight: `calc(100dvh - ${headerH + 16}px)` }}>
-        <div style={{ width: LABEL_W + totalW }}>
+        {/* relative: 현재 시각 선이 보이는 높이가 아니라 표 전체 높이만큼 내려가게 */}
+        <div className="relative" style={{ width: LABEL_W + totalW }}>
           {/* 시간 헤더 */}
           <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
             <div

@@ -171,19 +171,19 @@ export function isOngoing(start: Date | string, end: Date | string, now: Date = 
   return s <= now && now < e;
 }
 
-/** 매주 반복: 시작 시각에서 n 주 뒤 */
-export function addWeeks(d: Date, n: number): Date {
-  return addDays(d, 7 * n);
-}
-
-/** 종료일(날짜 키)까지 매주 반복할 때 회차 수 (최대 104) */
-export function countWeeklyUntil(start: Date, untilDateKey: string): number {
-  const until = dayRange(untilDateKey).end;
-  let n = 0;
-  let cur = start;
-  while (cur < until && n < 104) {
-    n += 1;
-    cur = addWeeks(start, n);
+/**
+ * 반복 예약 날짜: 시작일~종료일 사이에서 고른 요일(일=0)·주차(그 달의 몇 번째 그 요일, 1~5)에 맞는 날.
+ * 시작일로부터 며칠 뒤인지로 돌려준다 (최대 104회, 2년). weeks 가 비면 매주
+ */
+export function repeatOffsets(startKey: string, untilKey: string, weekdays: number[], weeks: number[]): number[] {
+  const start = Date.parse(`${startKey}T00:00:00Z`);
+  const days = Math.min(730, Math.round((Date.parse(`${untilKey}T00:00:00Z`) - start) / 86_400_000));
+  const out: number[] = [];
+  for (let i = 0; i <= days && out.length < 104; i++) {
+    const d = new Date(start + i * 86_400_000);
+    if (!weekdays.includes(d.getUTCDay())) continue;
+    if (weeks.length > 0 && !weeks.includes(Math.ceil(d.getUTCDate() / 7))) continue;
+    out.push(i);
   }
-  return n;
+  return out;
 }

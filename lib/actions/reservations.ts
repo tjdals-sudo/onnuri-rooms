@@ -225,46 +225,72 @@ export async function findBusyRoomIds(startIso: string, endIso: string, excludeI
   return { ok: true, data: Array.from(new Set((data ?? []).map((r) => r.room_id as string))) };
 }
 
-/** 반복 예약 충돌 미리보기 */
-export async function previewRecurring(roomId: string, startIso: string, endIso: string, count: number): Promise<ActionResult<PreviewRow[]>> {
-  if (count < 1 || count > 104) return { ok: false, error: "반복 횟수는 1~104회 사이여야 합니다." };
+const DAY_MS = 24 * 3600 * 1000; // 한국은 서머타임이 없어 하루 = 항상 24시간
+
+/** 반복 회차(시작일로부터 며칠 뒤)마다 시작·종료 시각과, 겹치는 기존 예약 */
+async function recurringRows(roomId: string, startIso: string, endIso: string, offsets: number[]): Promise<ActionResult<PreviewRow[]>> {
+  const days = Array.from(new Set(offsets)).sort((a, b) => a - b);
+  if (days.length < 1 || days.length > 104 || days.some((d) => !Number.isInteger(d) || d < 0 || d > 730))
+    return { ok: false, error: "반복은 1~104회, 2년 이내로 정해 주세요." };
+  const s = Date.parse(startIso);
+  const e = Date.parse(endIso);
+  if (!roomId || Number.isNaN(s) || Number.isNaN(e) || e <= s) return { ok: false, error: "장소와 시간을 확인해 주세요." };
   const supabase = await getServerSupabase();
-  const { data, error } = await supabase.rpc("preview_recurring", { p_room_id: roomId, p_start: startIso, p_end: endIso, p_count: count });
+  // shortcut: 한 번에 1000건까지만 읽는다. 그보다 많아 놓친 겹침은 등록할 때 DB 제약이 막는다
+  const { data, error } = await supabase
+    .from("reservations")
+    .select("id, title, department, start_at, end_at")
+    .eq("room_id", roomId)
+    .lt("start_at", new Date(e + days[days.length - 1] * DAY_MS).toISOString())
+    .gt("end_at", new Date(s + days[0] * DAY_MS).toISOString());
   if (error) return { ok: false, error: error.message };
-  return { ok: true, data: (data ?? []) as PreviewRow[] };
+  return {
+    ok: true,
+    data: days.map((d, seq) => {
+      const st = s + d * DAY_MS;
+      const en = e + d * DAY_MS;
+      const c = (data ?? []).find((r) => Date.parse(r.start_at) < en && Date.parse(r.end_at) > st);
+      return {
+        seq,
+        start_at: new Date(st).toISOString(),
+        end_at: new Date(en).toISOString(),
+        conflict_id: c?.id ?? null,
+        conflict_title: c?.title ?? null,
+        conflict_start: c?.start_at ?? null,
+        conflict_end: c?.end_at ?? null,
+        conflict_department: c?.department ?? null,
+      };
+    }),
+  };
 }
 
-/** 반복 예약 일괄 등록 */
+/** 반복 예약 충돌 미리보기 */
+export async function previewRecurring(roomId: string, startIso: string, endIso: string, offsets: number[]): Promise<ActionResult<PreviewRow[]>> {
+  return recurringRows(roomId, startIso, endIso, offsets);
+}
+
+/** 반복 예약 일괄 등록. 겹치는 회차는 빼고 등록한다 */
 export async function createRecurring(
   input: ReservationInput,
-  count: number,
-  skipConflicts: boolean,
+  offsets: number[],
 ): Promise<ActionResult<{ created: number; skipped: number[]; groupId: string }>> {
   const v = validate(input);
   if (v) return { ok: false, error: v };
-  if (count < 1 || count > 104) return { ok: false, error: "반복 횟수는 1~104회 사이여야 합니다." };
+  const rows = await recurringRows(input.room_id, input.start_at, input.end_at, offsets);
+  if (!rows.ok) return rows;
+  const free = rows.data.filter((r) => !r.conflict_id);
+  if (free.length === 0) return { ok: false, error: "모든 날짜가 다른 예약과 겹쳐서 등록할 수 없습니다." };
   const supabase = await getServerSupabase();
-  const { data, error } = await supabase.rpc("create_recurring", {
-    p_room_id: input.room_id,
-    p_title: input.title.trim(),
-    p_department: input.department,
-    p_contact_name: input.contact_name,
-    p_contact_phone: input.contact_phone,
-    p_attendees: input.attendees,
-    p_memo: input.memo,
-    p_start: input.start_at,
-    p_end: input.end_at,
-    p_count: count,
-    p_skip_conflicts: skipConflicts,
-  });
+  const groupId = crypto.randomUUID();
+  // 한 번의 insert 는 한 트랜잭션 — 그 사이 누가 먼저 잡으면 전부 취소된다
+  const { data, error } = await supabase
+    .from("reservations")
+    .insert(free.map((r) => ({ ...input, title: input.title.trim(), start_at: r.start_at, end_at: r.end_at, recurrence_group_id: groupId })))
+    .select("id");
   if (error) {
-    if (isOverlapError(error)) return { ok: false, error: "충돌하는 회차가 있어 등록하지 못했습니다. 미리보기에서 충돌 날짜를 확인해 주세요." };
+    if (isOverlapError(error)) return { ok: false, error: "방금 다른 예약이 먼저 등록되어 겹치는 날이 생겼습니다. 충돌 미리보기를 다시 눌러 주세요." };
     return { ok: false, error: error.message };
   }
-  const row = (Array.isArray(data) ? data[0] : data) as { created_ids: string[]; skipped_seqs: number[]; group_id: string };
-  const months: string[] = [];
-  const s = new Date(input.start_at);
-  for (let i = 0; i < count; i++) months.push(toMonthKey(new Date(s.getTime() + i * 7 * 24 * 3600 * 1000)));
-  queueSync(months);
-  return { ok: true, data: { created: row.created_ids?.length ?? 0, skipped: row.skipped_seqs ?? [], groupId: row.group_id } };
+  queueSync(free.map((r) => toMonthKey(r.start_at)));
+  return { ok: true, data: { created: data?.length ?? 0, skipped: rows.data.filter((r) => r.conflict_id).map((r) => r.seq), groupId } };
 }

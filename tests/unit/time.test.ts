@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   addMonthsToKey,
   clipToDay,
-  countWeeklyUntil,
   daysOfMonth,
   fmtRange,
   minToLabel,
+  repeatOffsets,
   seoulToUtc,
   toDateKey,
   weekOf,
@@ -52,11 +52,14 @@ describe("시간 유틸 (Asia/Seoul)", () => {
     expect(addMonthsToKey("2026-01", -1)).toBe("2025-12");
   });
 
-  it("종료일까지 매주 회차 수", () => {
-    const start = seoulToUtc("2026-10-05", "19:00"); // 월
-    expect(countWeeklyUntil(start, "2026-10-26")).toBe(4); // 5,12,19,26
-    expect(countWeeklyUntil(start, "2026-10-25")).toBe(3);
-    expect(countWeeklyUntil(start, "2026-10-05")).toBe(1);
+  it("반복 예약 날짜 (요일·주차)", () => {
+    // 2026-10-05 는 월요일
+    expect(repeatOffsets("2026-10-05", "2026-10-26", [1], [])).toEqual([0, 7, 14, 21]); // 매주 월
+    expect(repeatOffsets("2026-10-05", "2026-10-25", [1], [])).toEqual([0, 7, 14]);
+    expect(repeatOffsets("2026-10-05", "2026-10-11", [1, 2, 3, 4, 5], [])).toEqual([0, 1, 2, 3, 4]); // 월~금
+    expect(repeatOffsets("2026-10-05", "2026-12-31", [5], [3])).toEqual([11, 46, 74]); // 셋째 금: 10/16, 11/20, 12/18
+    expect(repeatOffsets("2026-10-05", "2026-10-04", [1], [])).toEqual([]);
+    expect(repeatOffsets("2026-01-01", "2030-01-01", [0, 1, 2, 3, 4, 5, 6], [])).toHaveLength(104);
   });
 
   it("분 → 라벨", () => {
