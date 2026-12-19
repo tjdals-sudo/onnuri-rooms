@@ -18,14 +18,9 @@ export interface RoomInput {
   is_active: boolean;
 }
 
-/** RLS 가 막으면 오류 없이 0건이 바뀌어 시트 동기화(서버 키)까지 가므로, 장소 예약 관리자만 들인다 */
-async function requireRoomAdmin(): Promise<boolean> {
-  const admin = await getCurrentAdmin();
-  return Boolean(admin && !admin.angelOnly && !admin.mustChangePassword);
-}
-
 export async function saveRoom(input: RoomInput): Promise<ActionResult<{ id: string }>> {
-  if (!(await requireRoomAdmin())) return { ok: false, error: "로그인이 필요합니다." };
+  // RLS 가 막으면 오류 없이 0건이 바뀌고도 시트 동기화(서버 키)까지 가므로 로그인한 관리자만 들인다
+  if (!(await getCurrentAdmin())) return { ok: false, error: "로그인이 필요합니다." };
   if (!FLOORS.includes(input.floor)) return { ok: false, error: "층이 올바르지 않습니다." };
   if (!input.name.trim()) return { ok: false, error: "장소명을 입력해 주세요." };
   if (!SEATING_TYPES.includes(input.seating_type)) return { ok: false, error: "좌석 형태가 올바르지 않습니다." };
@@ -58,7 +53,7 @@ export async function saveRoom(input: RoomInput): Promise<ActionResult<{ id: str
 }
 
 export async function setRoomActive(id: string, active: boolean): Promise<ActionResult> {
-  if (!(await requireRoomAdmin())) return { ok: false, error: "로그인이 필요합니다." };
+  if (!(await getCurrentAdmin())) return { ok: false, error: "로그인이 필요합니다." };
   const supabase = await getServerSupabase();
   const { error } = await supabase.from("rooms").update({ is_active: active }).eq("id", id);
   if (error) return { ok: false, error: error.message };

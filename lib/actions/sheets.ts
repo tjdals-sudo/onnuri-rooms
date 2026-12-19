@@ -10,8 +10,6 @@ import type { ActionResult } from "@/lib/types";
 export async function resyncSheets(): Promise<ActionResult<{ synced: string[] }>> {
   const admin = await getCurrentAdmin();
   if (!admin) return { ok: false, error: "로그인이 필요합니다." };
-  // 서버 키로 도는 작업이라 RLS 가 막아 주지 않는다: 장소 예약 관리자만
-  if (admin.angelOnly || admin.mustChangePassword) return { ok: false, error: "장소 예약 관리자만 할 수 있습니다." };
   if (!isSheetsConfigured()) return { ok: false, error: "Google 스프레드시트 환경변수가 설정되지 않았습니다." };
   const cur = toMonthKey(new Date());
   const months = [addMonthsToKey(cur, -1), cur, addMonthsToKey(cur, 1)];
@@ -26,8 +24,6 @@ export async function resyncSheets(): Promise<ActionResult<{ synced: string[] }>
 export async function syncNextgenNow(): Promise<ActionResult<NextgenSyncResult>> {
   const admin = await getCurrentAdmin();
   if (!admin) return { ok: false, error: "로그인이 필요합니다." };
-  // 서버 키로 도는 작업이라 RLS 가 막아 주지 않는다: 장소 예약 관리자만
-  if (admin.angelOnly || admin.mustChangePassword) return { ok: false, error: "장소 예약 관리자만 할 수 있습니다." };
   try {
     const data = await syncNextgenSheet(getServiceSupabase());
     revalidatePath("/admin");

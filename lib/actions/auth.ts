@@ -1,7 +1,6 @@
 "use server";
 import { redirect } from "next/navigation";
-import { LOGIN_ID } from "@/lib/admin-role";
-import { getServerSupabase, getServiceSupabase } from "@/lib/supabase/server";
+import { getServerSupabase } from "@/lib/supabase/server";
 
 const DOMAIN = process.env.ADMIN_ID_DOMAIN || "onnuri-incheon.local";
 
@@ -13,8 +12,8 @@ export async function login(_prev: AuthState, formData: FormData): Promise<AuthS
   const password = String(formData.get("password") ?? "");
   const next = String(formData.get("next") ?? "/admin");
 
-  if (!LOGIN_ID.test(loginId)) {
-    return { error: "아이디는 admin1, angel1 … 형식입니다." };
+  if (!/^admin[1-9][0-9]?$/.test(loginId)) {
+    return { error: "아이디는 admin1, admin2 … 형식입니다." };
   }
   if (!password) return { error: "비밀번호를 입력해 주세요." };
 
@@ -66,38 +65,11 @@ export async function changePassword(_prev: AuthState, formData: FormData): Prom
     data: { user },
   } = await supabase.auth.getUser();
   if (!user?.email) return { error: "로그인이 필요합니다." };
-  const { data: admin } = await supabase
-    .from("admins")
-    .select("login_id, must_change_password")
-    .eq("user_id", user.id)
-    .maybeSingle();
-  if (!admin) return { error: "로그인이 필요합니다." };
-  if (next1.toLowerCase() === admin.login_id) return { error: "아이디와 같은 비밀번호는 쓸 수 없습니다." };
 
   const { error: verifyErr } = await supabase.auth.signInWithPassword({ email: user.email, password: current });
   if (verifyErr) return { error: "현재 비밀번호가 올바르지 않습니다." };
 
   const { error } = await supabase.auth.updateUser({ password: next1 });
   if (error) return { error: `변경 실패: ${error.message}` };
-
-  // 첫 로그인 변경 표시는 여기서만 지운다 (사용자는 admins 를 고칠 수 없어 서버 키로)
-  if (admin.must_change_password) {
-    let cleared = false;
-    try {
-      const { error: flagErr } = await getServiceSupabase()
-        .from("admins")
-        .update({ must_change_password: false })
-        .eq("user_id", user.id);
-      cleared = !flagErr;
-      if (flagErr) console.error(flagErr);
-    } catch (e) {
-      console.error(e);
-    }
-    if (!cleared) {
-      return {
-        error: "비밀번호는 바뀌었지만 마무리하지 못했습니다. 방금 정한 비밀번호를 '현재 비밀번호'에 넣고 다시 바꿔 주세요.",
-      };
-    }
-  }
   return { ok: true };
 }
