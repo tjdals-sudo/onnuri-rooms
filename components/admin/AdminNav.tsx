@@ -15,7 +15,10 @@ const MENU = [
   { href: "/admin/account", label: "내 계정" },
 ];
 
-export default function AdminNav({ loginId }: { loginId: string }) {
+// 엔젤트리 전용 계정에 보이는 메뉴
+const ANGEL_MENU = MENU.filter((m) => m.href === "/admin/angel" || m.href === "/admin/account");
+
+export default function AdminNav({ loginId, angelOnly = false }: { loginId: string; angelOnly?: boolean }) {
   const path = usePathname();
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-surface/95 backdrop-blur">
@@ -26,7 +29,7 @@ export default function AdminNav({ loginId }: { loginId: string }) {
           <span className="rounded bg-accent-soft px-1.5 py-0.5 text-xs font-semibold text-accent">관리자</span>
         </Link>
         <nav className="order-last flex w-full gap-1 overflow-x-auto sm:order-none sm:w-auto" aria-label="관리자 메뉴">
-          {MENU.map((m) => {
+          {(angelOnly ? ANGEL_MENU : MENU).map((m) => {
             const active = m.href === "/admin" ? path === "/admin" : path.startsWith(m.href);
             return (
               <Link

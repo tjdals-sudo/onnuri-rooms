@@ -2,7 +2,7 @@ import type { StoryRow } from "@/lib/angel";
 import type { ActionResult } from "@/lib/types";
 
 export type AdminStory = StoryRow & { id: string };
-export interface AngelEvent { id: string; year: number; is_open: boolean; headers: string[] | null; wiped_at: string | null }
+export interface AngelEvent { id: string; year: number; is_open: boolean; headers: string[] | null; wiped_at: string | null; number_prefix: string }
 
 export const FAIL = "처리하지 못했습니다. 잠시 후 다시 시도해 주세요.";
 

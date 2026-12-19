@@ -1,9 +1,15 @@
 "use client";
-import { useActionState } from "react";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect } from "react";
 import { changePassword, type AuthState } from "@/lib/actions/auth";
 
 export default function PasswordForm() {
   const [state, action, pending] = useActionState<AuthState, FormData>(changePassword, {});
+  const router = useRouter();
+  // 첫 로그인 변경 화면이었다면 다시 그려서 원래 페이지로 이어간다
+  useEffect(() => {
+    if (state.ok) router.refresh();
+  }, [state, router]);
   return (
     <form action={action} className="space-y-3">
       <div>

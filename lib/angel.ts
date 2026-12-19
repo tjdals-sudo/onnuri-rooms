@@ -5,6 +5,9 @@ export const MAX_PER_DEVICE = 3;
 export type Via = "본인" | "관리자" | "파일";
 
 /** 공개 액션의 인자: 글자이고 max 자 이하인지 (요청 본문은 아무 값이나 될 수 있다) */
+/** 확인 화면 뒤에 번호 앞자리가 바뀌어 같은 입력이 다른 사연이 될 때 */
+export const RECHECK = "번호를 다시 확인해 주세요.";
+export const PREFIX_LOCKED = "행사가 열려 있을 때는 번호 앞자리를 바꿀 수 없습니다. 닫은 뒤에 바꿔 주세요.";
 export const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 
 /** '037', ' 37 ', '37번' → 37. 1 이상의 정수가 아니면 null. 긴 입력에도 선형 시간 */
@@ -14,6 +17,18 @@ export function parseStoryNumber(raw: unknown): number | null {
   if (t.endsWith("번")) t = t.slice(0, -1).trimEnd();
   const n = /^\d+$/.test(t) ? Number(t) : 0;
   return n >= 1 && Number.isSafeInteger(n) ? n : null;
+}
+
+/** 번호 앞자리 + 사연 번호를 한 번호로 입력받은 것에서 사연 번호를 꺼낸다. 앞자리가 비면 parseStoryNumber 와 같다.
+ *  앞자리가 없거나 뒤가 0 으로 시작하거나 1 미만이면 null (968601 은 1번이 아니다). 긴 입력에도 선형 시간 */
+export function stripPrefix(raw: string, prefix: string): number | null {
+  if (!prefix) return parseStoryNumber(raw);
+  if (typeof raw !== "string") return null;
+  let t = raw.trim();
+  if (t.endsWith("번")) t = t.slice(0, -1).trimEnd();
+  if (!/^\d+$/.test(t) || !t.startsWith(prefix)) return null;
+  const rest = t.slice(prefix.length);
+  return rest.startsWith("0") ? null : parseStoryNumber(rest);
 }
 
 /** 숫자만 남긴다. +82 10… 과 앞 0 이 빠진 10자리(10…)는 010… 으로. 010 11자리가 아니면 null */

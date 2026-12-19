@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { findMyStory, lookupStory, markSent, registerSponsor } from "@/lib/actions/angel";
-import type { PublicStory } from "@/lib/angel";
+import { RECHECK, type PublicStory } from "@/lib/angel";
 import type { MyStory } from "@/lib/angel-server";
 import type { ActionResult } from "@/lib/types";
 
@@ -38,7 +38,10 @@ export default function AngelClient() {
     try {
       const r = await fn();
       if (r.ok) onOk(r.data);
-      else setError(r.error);
+      else {
+        setError(r.error);
+        if (r.error === RECHECK) setStep("number"); // 앞자리가 바뀐 경우: 처음부터 다시
+      }
     } catch {
       setError(RETRY);
     } finally {
@@ -109,7 +112,7 @@ export default function AngelClient() {
         className="space-y-5"
         onSubmit={(e) => {
           e.preventDefault();
-          run(() => (taken ? findMyStory(number, phone) : registerSponsor(number, name, phone)), show);
+          run(() => (taken ? findMyStory(number, phone) : registerSponsor(number, story.number, name, phone)), show);
         }}
       >
         <h1 ref={heading} tabIndex={-1} className="text-5xl font-extrabold text-accent outline-none">{story.number}번</h1>
@@ -160,7 +163,8 @@ export default function AngelClient() {
       <h1 ref={heading} tabIndex={-1} className={h}>{recheck ? "내 사연 확인" : "엔젤트리"}</h1>
       <div>
         <label className="label !text-lg" htmlFor="sp-number">후원번호</label>
-        <input id="sp-number" className={INPUT} inputMode="numeric" required value={number} onChange={(e) => setNumber(e.target.value)} />
+        <input id="sp-number" className={INPUT} inputMode="numeric" required aria-describedby="sp-number-help" value={number} onChange={(e) => setNumber(e.target.value)} />
+        <p id="sp-number-help" className="mt-1 text-muted">사연지나 안내판에 적힌 후원번호를 그대로 넣어 주세요.</p>
       </div>
       {recheck && <PhoneField value={phone} onChange={setPhone} />}
       {err}

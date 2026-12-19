@@ -9,7 +9,7 @@ const COLS = "id, number, cells, sponsor_name, sponsor_phone, registered_at, reg
 export default async function AngelPage({ searchParams }: { searchParams: Promise<{ event?: string | string[] }> }) {
   const { event } = await searchParams;
   const supabase = await getServerSupabase();
-  const evRes = await supabase.from("angel_events").select("id, year, is_open, headers, wiped_at").order("year", { ascending: false });
+  const evRes = await supabase.from("angel_events").select("id, year, is_open, headers, wiped_at, number_prefix").order("year", { ascending: false });
   const events = (evRes.data ?? []) as AngelEvent[];
   const wanted = typeof event === "string" ? event : undefined;
   const current = events.find((e) => e.id === wanted) ?? events.find((e) => e.is_open) ?? events[0] ?? null;

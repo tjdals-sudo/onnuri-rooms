@@ -1,7 +1,8 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { adminSetSent, createEvent, setEventOpen } from "@/lib/actions/angel-admin";
+import { adminSetSent, createEvent, setEventOpen, setEventPrefix } from "@/lib/actions/angel-admin";
+import { PREFIX_LOCKED } from "@/lib/angel";
 import type { ActionResult } from "@/lib/types";
 import { useRealtimeRefresh } from "@/lib/use-realtime-refresh";
 import { RegisterDialog, UnregisterDialog, UnsentDialog, WipeDialog } from "./angel/Dialogs";
@@ -13,6 +14,25 @@ export type { AdminStory, AngelEvent };
 
 type Filter = "all" | Status;
 const FILTERS: Filter[] = ["all", "none", "registered", "sent"];
+
+/** 번호 앞자리. 저장하면 행사 값이 바뀌어 key 가 달라지므로 입력칸도 저장된 값으로 다시 시작한다 */
+function PrefixForm({ saved, busy, locked, onSave }: { saved: string; busy: boolean; locked: boolean; onSave: (prefix: string) => void }) {
+  const [v, setV] = useState(saved);
+  return (
+    <form className="card space-y-1 p-4" onSubmit={(e) => { e.preventDefault(); onSave(v.trim()); }}>
+      <div className="flex items-end gap-2">
+        <div>
+          <label className="label" htmlFor="angel-prefix">번호 앞자리</label>
+          <input id="angel-prefix" className="input w-32!" inputMode="numeric" maxLength={6} disabled={locked} aria-describedby="angel-prefix-help" value={v} onChange={(e) => setV(e.target.value)} />
+        </div>
+        <button className="btn" type="submit" disabled={busy || locked || v.trim() === saved}>저장</button>
+      </div>
+      <p id="angel-prefix-help" className="text-muted">앞자리가 9686이면 37번 사연은 968637로 입력합니다. 비워 두면 번호만 입력합니다.</p>
+      {locked && <p className="font-semibold">{PREFIX_LOCKED}</p>}
+      {saved && <p>후원자 입력 예: {saved}1 (1번), {saved}100 (100번)</p>}
+    </form>
+  );
+}
 
 export default function AngelManager({ events, current, stories }: { events: AngelEvent[]; current: AngelEvent | null; stories: AdminStory[] }) {
   const router = useRouter();
@@ -82,7 +102,6 @@ export default function AngelManager({ events, current, stories }: { events: Ang
 
   return (
     <div className="space-y-4">
-      <p className="text-muted">실제 명단을 올리기 전에 &lsquo;내 계정&rsquo;에서 비밀번호를 바꿔 주세요.</p>
       {error && <p role="alert" className="card bg-danger/10 p-3 text-danger">{error}</p>}
       {toast && <p role="status" className="card border-ok/40 bg-green-50 p-3 text-ok">{toast}</p>}
 
@@ -124,6 +143,8 @@ export default function AngelManager({ events, current, stories }: { events: Ang
               <button className="btn btn-sm" onClick={copyUrl}>복사</button>
             </p>
           )}
+          <PrefixForm key={`${current.id}:${current.number_prefix}`} saved={current.number_prefix} busy={busy} locked={current.is_open}
+            onSave={(p) => act(() => setEventPrefix(current.id, p), p ? "번호 앞자리를 저장했습니다." : "번호 앞자리를 비웠습니다.")} />
           {current.wiped_at && <p className="text-muted">이 행사는 개인정보를 지웠습니다. 번호와 등록·발송 시각만 남아 있습니다. 새 명단을 올리기 전에는 줄 처리 버튼이 나오지 않습니다.</p>}
           {upload && <RosterPanel key={current.id} eventId={current.id} onApplied={done} onClose={() => setUpload(false)} />}
 

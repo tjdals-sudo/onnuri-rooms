@@ -114,9 +114,9 @@ describe.skipIf(!enabled)("엔젤트리 DB", () => {
     expect(await markSentIn(svc, eventId, "1", "01000000002")).toEqual({ ok: false, error: "번호와 전화번호를 다시 확인해 주세요." });
   });
   it("기기 한도에 닿아도 같은 전화번호의 재등록은 주소를 보여 주고, 새 등록은 거절된다", async () => {
-    const again = await registerSponsorIn(svc, eventId, "1", "가", "01000000001", 3);
+    const again = await registerSponsorIn(svc, eventId, "1", 1, "가", "01000000001", 3);
     expect(again.ok && again.data.repeat).toBe(true);
-    const other = await registerSponsorIn(svc, eventId, "1", "나", "01000000002", 3);
+    const other = await registerSponsorIn(svc, eventId, "1", 1, "나", "01000000002", 3);
     expect(other).toEqual({ ok: false, error: "이 휴대폰에서는 3건까지 등록할 수 있습니다. 더 맡으시려면 행정실로 알려주세요." });
   });
   it("다시 올려도 등록된 후원자가 남고, 파일에 없는 번호는 표시만 된다", async () => {
@@ -172,6 +172,32 @@ describe.skipIf(!enabled)("엔젤트리 DB", () => {
     expect(await setSentIn(admin, s2.id, false)).toEqual({ ok: true, data: undefined });
     expect([(await story(2)).sent_at, (await story(2)).registered_at]).toEqual([null, s2.registered_at]);
   });
+  it("번호 앞자리가 있으면 앞자리+번호만 통하고, 번호만 넣으면 없는 번호와 같다", async () => {
+    const set = await svc.from("angel_events").update({ number_prefix: "9686" }).eq("id", eventId);
+    expect(set.error).toBeNull();
+    try {
+      expect(await lookupStoryIn(svc, eventId, "1")).toEqual({ ok: false, error: "없는 후원번호입니다. 사연지의 번호를 다시 확인해 주세요." });
+      const hit = await lookupStoryIn(svc, eventId, "96861");
+      expect(hit.ok && hit.data.story.number).toBe(1);
+      const mismatch = { ok: false, error: "번호와 전화번호를 다시 확인해 주세요." };
+      expect(await findMyStoryIn(svc, eventId, "1", "01000000001")).toEqual(mismatch);
+      const mine = await findMyStoryIn(svc, eventId, "96861", "01000000001");
+      expect(mine.ok && mine.data.number).toBe(1);
+      expect(await markSentIn(svc, eventId, "1", "01000000001")).toEqual(mismatch);
+      expect((await registerSponsorIn(svc, eventId, "5", 5, "가", "01000000009")).ok).toBe(false);
+      // 확인 화면 뒤 앞자리가 바뀌어 입력이 다른 번호가 되면(96861 이 1번이 아닌 경우) 등록하지 않는다
+      const before = await story(5);
+      expect(await registerSponsorIn(svc, eventId, "96865", 1, "마", "01000000050")).toEqual({ ok: false, error: "번호를 다시 확인해 주세요." });
+      expect((await story(5)).sponsor_phone).toBe(before.sponsor_phone);
+      expect(before.sponsor_phone).not.toBe("01000000050");
+      const okReg = await registerSponsorIn(svc, eventId, "96861", 1, "가", "01000000001");
+      expect(okReg.ok && okReg.data.story.number).toBe(1);
+      const bad = await svc.from("angel_events").update({ number_prefix: "12345a" }).eq("id", eventId);
+      expect(bad.error).not.toBeNull();
+    } finally {
+      await svc.from("angel_events").update({ number_prefix: "" }).eq("id", eventId);
+    }
+  });
   it("지우면 칸과 후원자 이름·전화가 사라지고 시각은 남고, 행사는 닫힌다", async () => {
     await wipeEventIn(admin, eventId);
     const s1 = await story(1);
@@ -187,5 +213,94 @@ describe.skipIf(!enabled)("엔젤트리 DB", () => {
     const ev = await svc.from("angel_events").select("headers, wiped_at").eq("id", eventId).single();
     expect([ev.data?.headers, ev.data?.wiped_at]).toEqual([H2, null]);
     expect((await story(1)).cells).toEqual(row("1").reverse());
+  });
+});
+
+// 엔젤트리 전용 시험 계정 angel99 (실행할 때마다 만들고 지운다). angel1~3·admin* 은 건드리지 않는다
+describe.skipIf(!enabled)("엔젤트리 전용 계정 RLS", () => {
+  const testId = "angel99";
+  const email = `${testId}@${domain}`;
+  let svc: SupabaseClient;
+  let angel: SupabaseClient;
+  let userId: string;
+  let eventId: string;
+
+  const cleanup = async () => {
+    await svc.from("angel_events").delete().eq("year", 1901);
+    const { data, error } = await svc.auth.admin.listUsers({ perPage: 1000 });
+    if (error) throw error;
+    const u = data.users.find((x) => x.email?.toLowerCase() === email);
+    if (u) {
+      await svc.from("admins").delete().eq("user_id", u.id);
+      const del = await svc.auth.admin.deleteUser(u.id);
+      if (del.error) throw del.error;
+    }
+  };
+
+  beforeAll(async () => {
+    svc = createClient(url!, secret!, opts);
+    angel = createClient(url!, anonKey!, opts);
+    await cleanup();
+    const pw = `${crypto.randomUUID()}${crypto.randomUUID()}`;
+    const created = await svc.auth.admin.createUser({ email, password: pw, email_confirm: true, user_metadata: { login_id: testId } });
+    if (created.error) throw created.error;
+    userId = created.data.user.id;
+    const up = await svc.from("admins").insert({ user_id: userId, login_id: testId, display_name: testId, must_change_password: true });
+    if (up.error) throw up.error;
+    const ev = await svc.from("angel_events").insert({ year: 1901, is_open: false, headers: H }).select("id").single();
+    if (ev.error) throw ev.error;
+    eventId = ev.data.id;
+    const ins = await svc.from("angel_stories").insert({ event_id: eventId, number: 1, cells: row("1") });
+    if (ins.error) throw ins.error;
+    const login = await angel.auth.signInWithPassword({ email, password: pw });
+    if (login.error) throw login.error;
+  });
+
+  afterAll(async () => {
+    await angel.auth.signOut();
+    await cleanup();
+  });
+
+  const cannotWriteRooms = async () => {
+    const room = await svc.from("rooms").select("id, note").limit(1).single();
+    if (room.error) throw room.error;
+    // 같은 값으로 고쳐 본다: 정책이 뚫려 있어도 내용은 그대로
+    const upd = await angel.from("rooms").update({ note: room.data.note }).eq("id", room.data.id).select("id");
+    expect(upd.data ?? []).toEqual([]);
+    const ins = await angel.from("rooms").insert({ floor: "B1", name: "[TEST] angel99", seating_type: "의자" });
+    expect(ins.error).not.toBeNull();
+  };
+
+  it("비밀번호를 바꾸기 전: 본인 계정 줄만 읽고 나머지는 못 한다", async () => {
+    const own = await angel.from("admins").select("login_id, must_change_password").eq("user_id", userId);
+    expect(own.data).toEqual([{ login_id: testId, must_change_password: true }]);
+    const others = await angel.from("admins").select("login_id").neq("user_id", userId);
+    expect(others.data).toEqual([]);
+    expect((await angel.from("angel_events").select("id").eq("id", eventId)).data).toEqual([]);
+    expect((await angel.from("angel_stories").select("id").eq("event_id", eventId)).data).toEqual([]);
+    expect((await angel.from("audit_logs").select("id").limit(1)).data).toEqual([]);
+    expect((await angel.from("login_logs").select("id").limit(1)).data).toEqual([]);
+    await cannotWriteRooms();
+    const room = await svc.from("rooms").select("id").limit(1).single();
+    const res = await angel.from("reservations").insert({
+      room_id: room.data!.id, title: "[TEST] angel99", start_at: "2031-01-01T10:00:00+09:00", end_at: "2031-01-01T11:00:00+09:00",
+    });
+    expect(res.error).not.toBeNull();
+    expect((await angel.from("reservations").select("id").limit(1)).data).toEqual([]);
+    // 본인 표시를 스스로 끌 수 없다 (서버 키로 다시 읽어 확인)
+    await angel.from("admins").update({ must_change_password: false }).eq("user_id", userId);
+    const flag = await svc.from("admins").select("must_change_password").eq("user_id", userId).single();
+    expect(flag.data?.must_change_password).toBe(true);
+  });
+
+  it("비밀번호를 바꾼 뒤: 엔젤트리는 읽고, 장소 예약 쪽은 여전히 못 한다", async () => {
+    const off = await svc.from("admins").update({ must_change_password: false }).eq("user_id", userId);
+    if (off.error) throw off.error;
+    expect((await angel.from("angel_stories").select("number").eq("event_id", eventId)).data).toEqual([{ number: 1 }]);
+    expect((await angel.from("angel_events").select("year").eq("id", eventId)).data).toEqual([{ year: 1901 }]);
+    expect((await angel.from("admins").select("login_id").neq("user_id", userId)).data).toEqual([]);
+    expect((await angel.from("audit_logs").select("id").limit(1)).data).toEqual([]);
+    expect((await angel.from("login_logs").select("id").limit(1)).data).toEqual([]);
+    await cannotWriteRooms();
   });
 });

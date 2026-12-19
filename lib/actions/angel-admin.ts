@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { normalizePhone } from "@/lib/angel";
+import { normalizePhone, PREFIX_LOCKED } from "@/lib/angel";
 import { planRosterIn, applyRosterIn, setSentIn, wipeEventIn, type RosterPreview } from "@/lib/angel-server";
 import { readRosterFile } from "@/lib/angel-excel";
 import { getCurrentAdmin, getServerSupabase } from "@/lib/supabase/server";
@@ -19,7 +19,9 @@ type Sb = Awaited<ReturnType<typeof getServerSupabase>>;
 
 /** 로그인 확인 → 실행 → 쓰기에 성공하면 관리자 화면 갱신. 예기치 못한 오류는 기록하고 안내 문구로 */
 async function guard<T>(run: (sb: Sb) => Promise<ActionResult<T>>, write = true): Promise<ActionResult<T>> {
-  if (!(await getCurrentAdmin())) return fail("로그인이 필요합니다.");
+  const admin = await getCurrentAdmin();
+  if (!admin) return fail("로그인이 필요합니다.");
+  if (admin.mustChangePassword) return fail("비밀번호를 먼저 바꿔 주세요.");
   try {
     const r = await run(await getServerSupabase());
     if (r.ok && write) revalidatePath("/admin/angel");
@@ -51,6 +53,19 @@ export async function setEventOpen(eventId: string, open: boolean): Promise<Acti
     const { error } = await sb.from("angel_events").update({ is_open: open }).eq("id", eventId);
     if (error) throw error;
     return { ok: true, data: undefined };
+  });
+}
+
+export async function setEventPrefix(eventId: string, prefix: string): Promise<ActionResult> {
+  return guard(async (sb) => {
+    if (!isId(eventId)) return fail(BAD);
+    if (typeof prefix !== "string" || !/^[0-9]{0,6}$/.test(prefix)) return fail("번호 앞자리는 숫자 6자리까지 넣을 수 있습니다.");
+    const ev = await sb.from("angel_events").select("is_open").eq("id", eventId).maybeSingle();
+    if (ev.error) throw ev.error;
+    if (ev.data?.is_open) return fail(PREFIX_LOCKED);
+    const { data, error } = await sb.from("angel_events").update({ number_prefix: prefix }).eq("id", eventId).select("id");
+    if (error) throw error;
+    return data.length ? { ok: true, data: undefined } : fail(BAD);
   });
 }
 

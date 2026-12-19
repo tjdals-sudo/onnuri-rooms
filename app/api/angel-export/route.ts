@@ -9,6 +9,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function GET(req: NextRequest) {
   const admin = await getCurrentAdmin();
   if (!admin) return NextResponse.json({ error: "로그인이 필요합니다" }, { status: 401 });
+  if (admin.mustChangePassword) return NextResponse.json({ error: "비밀번호를 먼저 바꿔 주세요" }, { status: 403 });
 
   const id = req.nextUrl.searchParams.get("event") ?? "";
   if (!UUID.test(id)) return NextResponse.json({ error: "event 는 행사 id" }, { status: 400 });

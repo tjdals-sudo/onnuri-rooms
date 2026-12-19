@@ -1,6 +1,6 @@
 // 서버 전용 내부 함수. "use server" 가 없어야 한다(있으면 누구나 부를 수 있는 주소가 된다).
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { MAX_PER_DEVICE, normalizePhone, parseRoster, parseStoryNumber, planRoster, privateView, publicView, type PrivateStory, type PublicStory, type RosterPlan, type StoryRow } from "@/lib/angel";
+import { MAX_PER_DEVICE, RECHECK,  normalizePhone, parseRoster, parseStoryNumber, planRoster, privateView, publicView, stripPrefix, type PrivateStory, type PublicStory, type RosterPlan, type StoryRow } from "@/lib/angel";
 import type { ActionResult } from "@/lib/types";
 
 export type MyStory = PrivateStory & { sentAt: string | null };
@@ -14,14 +14,17 @@ const fail = (error: string): { ok: false; error: string } => ({ ok: false, erro
 interface Loaded { number: number; headers: string[]; row: { cells: string[]; sponsor_phone: string | null; registered_at: string | null; sent_at: string | null } | null }
 
 async function load(sb: SupabaseClient, eventId: string, rawNumber: string): Promise<Loaded | string> {
-  const number = parseStoryNumber(rawNumber);
-  if (number === null) return BAD_NUMBER;
-  const ev = await sb.from("angel_events").select("headers").eq("id", eventId).single();
+  // 숫자가 아닌 입력만 BAD_NUMBER. 앞자리가 틀린 숫자는 없는 번호와 똑같이 (앞자리를 알려 주지 않는다)
+  if (parseStoryNumber(rawNumber) === null) return BAD_NUMBER;
+  const ev = await sb.from("angel_events").select("headers, number_prefix").eq("id", eventId).single();
   if (ev.error) throw ev.error;
+  const headers = ev.data.headers as string[];
+  const number = stripPrefix(rawNumber, ev.data.number_prefix as string);
+  if (number === null) return { number: 0, headers, row: null };
   const st = await sb.from("angel_stories").select("cells, sponsor_phone, registered_at, sent_at")
     .eq("event_id", eventId).eq("number", number).maybeSingle();
   if (st.error) throw st.error;
-  return { number, headers: ev.data.headers as string[], row: st.data };
+  return { number, headers, row: st.data };
 }
 
 const mine = (l: Loaded, sentAt: string | null): MyStory => ({ ...privateView(l.headers, l.number, l.row!.cells), sentAt });
@@ -33,8 +36,8 @@ export async function lookupStoryIn(sb: SupabaseClient, eventId: string, rawNumb
   return { ok: true, data: { story: publicView(l.headers, l.number, l.row.cells), taken: l.row.registered_at !== null } };
 }
 
-/** repeat: 같은 전화번호로 이미 등록돼 있던 재등록 (기기 한도를 묻지 않고 횟수도 올리지 않는다). deviceCount: 이 기기의 등록 횟수 */
-export async function registerSponsorIn(sb: SupabaseClient, eventId: string, rawNumber: string, name: string, rawPhone: string, deviceCount = 0): Promise<ActionResult<{ story: MyStory; repeat: boolean }>> {
+/** expected: 확인 화면에 보인 사연 번호. repeat: 같은 전화번호로 이미 등록돼 있던 재등록 (기기 한도를 묻지 않고 횟수도 올리지 않는다). deviceCount: 이 기기의 등록 횟수 */
+export async function registerSponsorIn(sb: SupabaseClient, eventId: string, rawNumber: string, expected: number, name: string, rawPhone: string, deviceCount = 0): Promise<ActionResult<{ story: MyStory; repeat: boolean }>> {
   const n = name.trim();
   if (!n || n.length > 40) return fail("이름을 입력해 주세요.");
   const phone = normalizePhone(rawPhone);
@@ -42,6 +45,8 @@ export async function registerSponsorIn(sb: SupabaseClient, eventId: string, raw
   const l = await load(sb, eventId, rawNumber);
   if (typeof l === "string") return fail(l);
   if (!l.row) return fail(NOT_FOUND);
+  // 확인 화면 뒤에 앞자리가 바뀌어 같은 입력이 다른 사연이 되는 일을 막는다
+  if (l.number !== expected) return fail(RECHECK);
   const repeat = l.row.sponsor_phone === phone;
   if (!repeat && deviceCount >= MAX_PER_DEVICE) {
     return fail("이 휴대폰에서는 3건까지 등록할 수 있습니다. 더 맡으시려면 행정실로 알려주세요.");

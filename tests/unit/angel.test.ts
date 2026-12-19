@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
-  col, normalizePhone, parseRoster, parseSentDate, parseStoryNumber, planRoster, privateView, publicView,
+  col, normalizePhone, parseRoster, parseSentDate, parseStoryNumber, planRoster, privateView, publicView, stripPrefix,
 } from "@/lib/angel";
 import { H, NOW, T0, mk, roster, row } from "./angel-fixtures";
 
@@ -14,6 +14,16 @@ test("parseStoryNumber 는 긴 입력도 바로 끝나고, 글자가 아니면 n
   expect(parseStoryNumber(" ".repeat(100_000) + "37" + " ".repeat(100_000))).toBe(37);
   expect(performance.now() - t).toBeLessThan(50);
   for (const v of [37, null, undefined, ["37"], { toString: () => "37" }]) expect(parseStoryNumber(v)).toBeNull();
+});
+test("stripPrefix: 앞자리 뒤가 사연 번호", () => {
+  const f = (v: string) => stripPrefix(v, "9686");
+  expect(["96861", "9686100", " 968637번 "].map(f)).toEqual([1, 100, 37]);
+  expect(["37", "9686", "96860", "968601", "1968637", "abc", "9686 37"].map(f)).toEqual([null, null, null, null, null, null, null]);
+  expect(["37", "037", "abc"].map((v) => stripPrefix(v, ""))).toEqual(["37", "037", "abc"].map(parseStoryNumber));
+  const t = performance.now();
+  expect(stripPrefix("9686" + " ".repeat(100_000) + "x", "9686")).toBeNull();
+  expect(performance.now() - t).toBeLessThan(50);
+  expect(stripPrefix(9686 as unknown as string, "9686")).toBeNull();
 });
 test("normalizePhone 은 글자가 아니거나 30자가 넘으면 null", () => {
   for (const v of [1012345678, null, ["01012345678"]]) expect(normalizePhone(v)).toBeNull();

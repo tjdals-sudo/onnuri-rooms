@@ -20,7 +20,7 @@ const CLOSED = { ok: false, error: "지금은 엔젤트리 기간이 아닙니�
 const fail = (error: string) => ({ ok: false, error }) as const;
 const BAD_NUMBER = fail("후원번호를 확인해 주세요.");
 const MISMATCH = fail("번호와 전화번호를 다시 확인해 주세요.");
-const NUMBER_MAX = 12;
+const NUMBER_MAX = 20; // 번호 앞자리(최대 6자리) + 번호 + 여유
 const PHONE_MAX = 30;
 
 export async function lookupStory(rawNumber: string): Promise<ActionResult<{ story: PublicStory; taken: boolean }>> {
@@ -29,15 +29,16 @@ export async function lookupStory(rawNumber: string): Promise<ActionResult<{ sto
   return ev ? lookupStoryIn(ev.sb, ev.id, rawNumber) : CLOSED;
 }
 
-export async function registerSponsor(rawNumber: string, name: string, rawPhone: string): Promise<ActionResult<MyStory>> {
+export async function registerSponsor(rawNumber: string, expected: number, name: string, rawPhone: string): Promise<ActionResult<MyStory>> {
   if (!isText(rawNumber, NUMBER_MAX)) return BAD_NUMBER;
+  if (!Number.isSafeInteger(expected) || expected < 1) return BAD_NUMBER;
   if (typeof name !== "string" || !name.trim() || name.trim().length > 40) return fail("이름을 입력해 주세요.");
   if (!isText(rawPhone, PHONE_MAX)) return fail("휴대폰 번호를 확인해 주세요.");
   const ev = await open();
   if (!ev) return CLOSED;
   const jar = await cookies();
   const count = Number(jar.get(COOKIE)?.value) || 0;
-  const r = await registerSponsorIn(ev.sb, ev.id, rawNumber, name, rawPhone, count);
+  const r = await registerSponsorIn(ev.sb, ev.id, rawNumber, expected, name, rawPhone, count);
   if (!r.ok) return r;
   if (!r.data.repeat) {
     jar.set(COOKIE, String(count + 1), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/angel", maxAge: 60 * 60 * 24 * 60 });
