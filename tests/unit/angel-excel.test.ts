@@ -55,7 +55,7 @@ test("내려받은 파일을 그대로 올리면 바뀌는 것이 없다", async
   expect(parsed && parsed.ok).toBe(true);
   const g = (read as { grid: string[][] }).grid;
   expect(g[1][0]).toBe("1");
-  expect([g[1][col(H, "후원자")], g[1][col(H, "후원자연락처")], g[1][col(H, "발송날짜")]]).toEqual(["가", "01000000001", "2026-12-14"]);
+  expect([g[1][col(H, "후원자")], g[1][col(H, "후원자연락처")], g[1][col(H, "발송날짜")]]).toEqual(["가", "010-0000-0001", "2026-12-14"]);
   const p = planRoster(stories, (parsed as { roster: ParsedRoster }).roster, 2026, NOW);
   expect([p.added, p.changed, p.missing.length, p.sponsorFromFile.length]).toEqual([0, 0, 0, 0]);
 });

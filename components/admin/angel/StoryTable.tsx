@@ -1,5 +1,6 @@
 "use client";
 import { formatInTimeZone } from "date-fns-tz";
+import { dashPhone } from "@/lib/angel";
 import { TZ } from "@/lib/time";
 import { STATUS_LABEL, statusOf, type AdminStory, type Status } from "./shared";
 
@@ -48,7 +49,7 @@ export default function StoryTable({
                   {STATUS_LABEL[st]}
                 </td>
                 <td className="whitespace-nowrap">{s.sponsor_name}</td>
-                <td className="whitespace-nowrap tabular-nums">{s.sponsor_phone?.replace(/^(010)(\d{4})(\d{4})$/, "$1-$2-$3")}</td>
+                <td className="whitespace-nowrap tabular-nums">{dashPhone(s.sponsor_phone)}</td>
                 <td className="whitespace-nowrap tabular-nums">{s.registered_at && `${when(s.registered_at)} (${s.registered_via ?? ""})`}</td>
                 <td className="whitespace-nowrap tabular-nums">{s.sent_at && `${when(s.sent_at)} (${s.sent_via ?? ""})`}</td>
                 <td className="whitespace-nowrap">

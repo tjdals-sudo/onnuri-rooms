@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { toDateKey } from "@/lib/time";
-import { col, type StoryRow } from "@/lib/angel";
+import { col, dashPhone, type StoryRow } from "@/lib/angel";
 
 const MAX_ROWS = 5000;
 const MAX_COLS = 100;
@@ -56,7 +56,7 @@ export async function buildRosterWorkbook(headers: string[], stories: StoryRow[]
   for (const s of [...stories].sort((a, b) => a.number - b.number)) {
     const cells = headers.map((_, i) => String(s.cells[i] ?? ""));
     if (iName >= 0) cells[iName] = s.sponsor_name ?? "";
-    if (iPhone >= 0) cells[iPhone] = s.sponsor_phone ?? "";
+    if (iPhone >= 0) cells[iPhone] = dashPhone(s.sponsor_phone);
     if (iSent >= 0) cells[iSent] = s.sent_at ? toDateKey(s.sent_at) : "";
     ws.addRow(cells);
   }

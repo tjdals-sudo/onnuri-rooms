@@ -40,6 +40,11 @@ export function normalizePhone(raw: unknown): string | null {
   return /^010\d{8}$/.test(d) ? d : null;
 }
 
+/** 저장된 01012345678 을 010-1234-5678 로. 그 꼴이 아니면(쪽지에서 옮긴 글자 등) 그대로 */
+export function dashPhone(phone: string | null): string {
+  return (phone ?? "").replace(/^(010)(\d{4})(\d{4})$/, "$1-$2-$3");
+}
+
 /** 같은 제목이 여럿이면 첫 칸. 없으면 -1. 제목은 앞뒤 공백을 떼고 비교 */
 export function col(headers: string[], name: string): number {
   return headers.findIndex((h) => h.trim() === name);
